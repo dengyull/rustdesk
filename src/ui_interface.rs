@@ -235,7 +235,7 @@ pub fn is_option_fixed(key: &str) -> bool {
 #[inline]
 pub fn get_local_option(key: String) -> String {
     let value = crate::get_local_option(&key);
-    if key != config::keys::OPTION_DEFAULT_CONNECT_PASSWORD || value.is_empty() {
+    if key != keys::OPTION_DEFAULT_CONNECT_PASSWORD || value.is_empty() {
         return value;
     }
     let (plain, decrypted, should_store) =
@@ -266,7 +266,7 @@ pub fn get_builtin_option(key: &str) -> String {
 
 #[inline]
 pub fn set_local_option(key: String, value: String) {
-    if key == config::keys::OPTION_DEFAULT_CONNECT_PASSWORD {
+    if key == keys::OPTION_DEFAULT_CONNECT_PASSWORD {
         if value.chars().count() > config::ENCRYPT_MAX_LEN {
             log::error!("The default connection password is too long");
             return;
