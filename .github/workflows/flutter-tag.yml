@@ -2,6 +2,17 @@ name: Flutter Tag Build
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (for example: v1.5.0-1)'
+        required: true
+        default: 'v1.5.0-1'
+        type: string
+      prerelease:
+        description: 'Publish as a pre-release'
+        required: true
+        default: false
+        type: boolean
   push:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
@@ -9,10 +20,18 @@ on:
       - 'v[0-9]+.[0-9]+.[0-9]+-[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+-[0-9]+'
 
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   run-flutter-tag-build:
     uses: ./.github/workflows/flutter-build.yml
     secrets: inherit
     with:
       upload-artifact: true
-      upload-tag: ${{ github.ref_name }}
+      upload-tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
