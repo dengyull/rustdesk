@@ -230,6 +230,26 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
+      # Git for Windows no longer bundles unzip. The pinned Flutter action
+      # extracts its SDK with "unzip -q -o ARCHIVE -d DEST".
+      - name: Provide unzip for Flutter SDK extraction
+        shell: bash
+        run: |
+          if ! command -v unzip >/dev/null; then
+            tools="$(cygpath -u "$RUNNER_TEMP")/flutter-tools"
+            mkdir -p "$tools"
+            cat > "$tools/unzip" <<'EOF'
+          #!/usr/bin/env bash
+          set -eu
+          [[ $# == 5 && $1 == -q && $2 == -o && $4 == -d ]] || exit 2
+          dest="$(cygpath -u "$5")"
+          mkdir -p "$dest"
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$3")" -C "$(cygpath -w "$dest")"
+          EOF
+            chmod +x "$tools/unzip"
+            cygpath -w "$tools" >> "$GITHUB_PATH"
+          fi
+
       - name: Install flutter
         id: flutter
         # arm64 builds with FLUTTER_WINDOWS_ARM_VERSION (>=3.44); x64 stays on FLUTTER_VERSION.
@@ -733,7 +753,7 @@ jobs:
           echo "output_folder=./Release" >> $GITHUB_OUTPUT
           curl -LJ -o ./usbmmidd_v2.zip https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip
           echo "629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51  usbmmidd_v2.zip" | sha256sum -c -
-          unzip usbmmidd_v2.zip
+          /c/Windows/System32/tar.exe -xf usbmmidd_v2.zip
           # Do not remove x64 files, because the user may run the 32bit version on a 64bit system.
           # Do not remove ./usbmmidd_v2/deviceinstaller64.exe, as x86 exe cannot install and uninstall drivers when running on x64,
           # we need the x64 exe to install and uninstall the driver.
@@ -2512,7 +2532,7 @@ jobs:
           - {
               arch: armv7,
               target: armv7-unknown-linux-gnueabihf,
-              on: ubuntu-22.04-arm,
+              on: ubuntu-22.04,
               distro: ubuntu18.04-rustdesk,
               deb_arch: armhf,
               sciter_arch: arm32,
