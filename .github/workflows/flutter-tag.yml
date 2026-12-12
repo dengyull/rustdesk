@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (for example: 1.5.1)'
+        description: 'Release tag (for example: 1.5.2)'
         required: true
-        default: '1.5.1'
+        default: '1.5.2'
         type: string
       prerelease:
         description: 'Publish as a pre-release'

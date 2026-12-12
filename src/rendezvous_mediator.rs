@@ -20,7 +20,7 @@ use hbb_common::{
     protobuf::Message as _,
     rendezvous_proto::*,
     sleep,
-    socket_client::{self, connect_tcp, is_ipv4, new_direct_udp_for, new_udp_for},
+    socket_client::{self, is_ipv4, new_direct_udp_for, new_udp_for},
     tokio::{
         self, select,
         sync::{mpsc, Mutex, Notify},
@@ -300,6 +300,7 @@ pub struct RendezvousMediator {
     addr: TargetAddr<'static>,
     host: String,
     host_prefix: String,
+    auto_wss: bool,
     keep_alive: i32,
 }
 
@@ -417,6 +418,7 @@ impl RendezvousMediator {
         let (mut socket, mut addr) = new_udp_for(&host, CONNECT_TIMEOUT).await?;
         let mut rz = Self {
             addr: addr.clone(),
+            auto_wss: false,
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
@@ -504,6 +506,9 @@ impl RendezvousMediator {
                     if timeout || (last_register_sent.is_none() && expired) {
                         if timeout {
                             fails += 1;
+                            if fails >= MAX_FAILS1 && crate::wss_fallback::fallback(&host).is_some() {
+                                bail!("UDP registration timed out");
+                            }
                             if fails >= MAX_FAILS2 {
                                 Config::update_latency(&host, -1);
                                 old_latency = 0;
@@ -636,11 +641,12 @@ impl RendezvousMediator {
     pub async fn start_tcp(server: ServerPtr, host: String) -> ResultType<()> {
         let host = check_port(&host, RENDEZVOUS_PORT);
         log::info!("start tcp: {}", hbb_common::websocket::check_ws(&host));
-        let mut conn = connect_tcp(host.clone(), CONNECT_TIMEOUT).await?;
+        let mut conn = crate::wss_fallback::connect(&host).await?;
         let key = crate::get_key(true).await;
         crate::secure_tcp(&mut conn, &key).await?;
         let mut rz = Self {
             addr: conn.local_addr().into_target_addr()?,
+            auto_wss: !use_ws() && matches!(conn, Stream::WebSocket(_)),
             host: host.clone(),
             host_prefix: Self::get_host_prefix(&host),
             keep_alive: crate::DEFAULT_KEEP_ALIVE,
@@ -701,8 +707,31 @@ impl RendezvousMediator {
         {
             Self::start_tcp(server, host).await
         } else {
-            Self::start_udp(server, host).await
+            let result = Self::start_udp(server.clone(), host.clone()).await;
+            if let Err(err) = &result {
+                if !SHOULD_EXIT.load(Ordering::SeqCst)
+                    && crate::wss_fallback::fallback(&check_port(&host, RENDEZVOUS_PORT)).is_some()
+                {
+                    hbb_common::throttled_log!(
+                        PUNCH_LOG_INTERVAL,
+                        info,
+                        "UDP registration failed ({}), trying TCP",
+                        err
+                    );
+                    return Self::start_tcp(server, host).await;
+                }
+            }
+            result
         }
+    }
+
+    fn signalling_endpoint(&self) -> &str {
+        if self.auto_wss {
+            if let Some(url) = crate::wss_fallback::fallback(&self.host) {
+                return url;
+            }
+        }
+        &self.host
     }
 
     async fn handle_request_relay(&self, rr: RequestRelay, server: ServerPtr) -> ResultType<()> {
@@ -757,7 +786,7 @@ impl RendezvousMediator {
             secure,
         );
 
-        let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+        let mut socket = crate::wss_fallback::connect(self.signalling_endpoint()).await?;
         // A relay response carrying an answer carries this machine's ICE candidates with it, so
         // that half goes out only on an encrypted channel. A server that does not complete the
         // exchange loses the answer, not the relay: the response goes without it, on a fresh
@@ -769,7 +798,7 @@ impl RendezvousMediator {
             if let Err(err) = crate::secure_tcp_required(&mut socket, &key).await {
                 log::warn!("relaying without the WebRTC answer, it cannot be encrypted: {err}");
                 webrtc_sdp_answer = String::new();
-                socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+                socket = crate::wss_fallback::connect(self.signalling_endpoint()).await?;
             }
         }
 
@@ -812,7 +841,7 @@ impl RendezvousMediator {
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&fla.socket_addr_v6);
         let relay_server = self.get_relay_server(fla.relay_server.clone());
         remember_reported_relay(&relay_server, Instant::now());
-        let relay = use_ws() || Config::is_proxy();
+        let relay = self.auto_wss || use_ws() || Config::is_proxy();
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
             fla.control_permissions.clone().into_option(),
@@ -880,7 +909,7 @@ impl RendezvousMediator {
             );
             bail!("no place among the punches in flight");
         };
-        let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+        let mut socket = crate::wss_fallback::connect(self.signalling_endpoint()).await?;
         let local_addr = socket.local_addr();
         // we saw invalid local_addr while using proxy, local_addr.ip() == "::1"
         let local_addr: SocketAddr =
@@ -969,7 +998,7 @@ impl RendezvousMediator {
         });
 
         {
-            let host = self.host.clone();
+            let host = self.signalling_endpoint().to_owned();
             let socket_addr = return_route.clone();
             let session_key_for_ice = session_key.clone();
             tokio::spawn(async move {
@@ -994,7 +1023,7 @@ impl RendezvousMediator {
                     // restart or an idle-killed connection fails on the stale stream.
                     for _ in 0..2 {
                         if conn.is_none() {
-                            match connect_tcp(&*host, CONNECT_TIMEOUT).await {
+                            match crate::wss_fallback::connect(&host).await {
                                 Ok(mut s) => {
                                     // Candidates are every interface address of this machine:
                                     // sent only on a channel that is actually encrypted, else
@@ -1100,7 +1129,7 @@ impl RendezvousMediator {
             return Ok(());
         }
         let peer_addr_v6 = hbb_common::AddrMangle::decode(&ph.socket_addr_v6);
-        let local_proxy = use_ws() || Config::is_proxy();
+        let local_proxy = self.auto_wss || use_ws() || Config::is_proxy();
         let relay = local_proxy || ph.force_relay;
         let mut socket_addr_v6 = Default::default();
         let meta = connection_meta(
@@ -1208,7 +1237,7 @@ impl RendezvousMediator {
             // is made — the controller keeps its request socket for trickled ICE.
             let mut msg_out = Message::new();
             msg_out.set_punch_hole_sent(msg_punch);
-            let mut socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            let mut socket = crate::wss_fallback::connect(self.signalling_endpoint()).await?;
             // The answer goes out only on a channel that is actually encrypted; otherwise this
             // WebRTC attempt is abandoned and the controller falls back to its other transports.
             crate::secure_tcp_required(&mut socket, &crate::get_key(true).await).await?;
@@ -1217,7 +1246,7 @@ impl RendezvousMediator {
         }
         log::debug!("Punch tcp hole to {:?}", peer_addr);
         let mut socket = {
-            let socket = connect_tcp(&*self.host, CONNECT_TIMEOUT).await?;
+            let socket = crate::wss_fallback::connect(self.signalling_endpoint()).await?;
             let local_addr = socket.local_addr();
             // key important here for punch hole to tell my gateway incoming peer is safe.
             // Awaited rather than spawned so the mapping exists before `PunchHoleSent` goes out;
@@ -1840,6 +1869,7 @@ mod tests {
             host: host.to_string(),
             host_prefix: String::new(),
             keep_alive: 0,
+            auto_wss: false,
         };
         let msg_punch = PunchHoleSent {
             webrtc_sdp_answer: "answer".to_owned(),
@@ -1906,6 +1936,7 @@ mod tests {
             host: host.to_string(),
             host_prefix: String::new(),
             keep_alive: 0,
+            auto_wss: false,
         };
         let now = Instant::now();
         super::remember_reported_relay("reported-relay.example", now);
