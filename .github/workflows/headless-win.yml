@@ -62,7 +62,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content Cargo.toml | Select-String '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          if ($version -notmatch '^\d+\.\d+\.\d+) { throw 'Invalid version' }
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
           Copy-Item target/release/rustdesk-headless.exe "rustdesk-$version-headless-x86_64.exe"
       - name: Publish Headless
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844
