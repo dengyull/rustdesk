@@ -67,6 +67,8 @@ mod updater;
 mod ui_cm_interface;
 mod ui_interface;
 mod ui_session_interface;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod headless;
 
 mod hbbs_http;
 

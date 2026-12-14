@@ -1,0 +1,73 @@
+name: Headless Windows x64
+on:
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+      prerelease:
+        required: true
+        type: boolean
+permissions:
+  contents: write
+jobs:
+  headless:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    env:
+      CARGO_NET_RETRY: "4"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_RELEASE_PANIC: unwind
+      VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0
+        with:
+          version: "15.0.6"
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9
+        with:
+          toolchain: "1.75"
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2
+        with:
+          vcpkgDirectory: C:\vcpkg
+          vcpkgGitCommitId: 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          doNotCache: true
+      - name: Install native libraries
+        shell: bash
+        env:
+          VCPKG_BINARY_SOURCES: clear
+        run: $VCPKG_ROOT/vcpkg install --triplet x64-windows-static --x-install-root="$VCPKG_ROOT/installed"
+      - name: Build CLI
+        run: cargo build --locked --release --bin rustdesk-headless
+      - name: Test approval, permissions and frames
+        shell: bash
+        run: |
+          cargo test --locked --release --lib --bin rustdesk-headless -- headless:: headless_stdout_is_json_only test_production_api_default
+          cargo test --locked --release -p hbb_common --lib -- production::tests:: test_check_ws --test-threads=1
+      - name: Check CLI usage and SHA256
+        shell: bash
+        run: |
+          cd target/release
+          code=0
+          ./rustdesk-headless.exe 2>usage.txt || code=$?
+          test "$code" -eq 2
+          grep 'Usage: rustdesk-headless' usage.txt
+          sha256sum rustdesk-headless.exe | tee SHA256SUMS
+      - name: Prepare versioned executable
+        shell: pwsh
+        run: |
+          $version = (Get-Content Cargo.toml | Select-String '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($version -notmatch '^\d+\.\d+\.\d+) { throw 'Invalid version' }
+          Copy-Item target/release/rustdesk-headless.exe "rustdesk-$version-headless-x86_64.exe"
+      - name: Publish Headless
+        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844
+        with:
+          tag_name: ${{ inputs.tag }}
+          prerelease: ${{ inputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: rustdesk-*-headless-x86_64.exe

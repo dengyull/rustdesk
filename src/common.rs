@@ -1307,10 +1307,13 @@ fn get_api_server_(api: String, custom: String) -> String {
             return lic.api.clone();
         }
     }
-    if !api.is_empty() {
-        return api.to_owned();
-    }
     let s0 = get_custom_rendezvous_server(custom);
+    if let Some(url) = config::production::api_default(&s0, &api) {
+        return url.to_owned();
+    }
+    if !api.is_empty() {
+        return api;
+    }
     if !s0.is_empty() {
         let s = crate::increase_port(&s0, -2);
         if s == s0 {
@@ -1324,7 +1327,7 @@ fn get_api_server_(api: String, custom: String) -> String {
             return format!("http://{}", s);
         }
     }
-    "http://portable.liangdengyu.com:12345".to_owned()
+    String::new()
 }
 
 #[inline]
@@ -3303,6 +3306,20 @@ mod tests {
         assert!(!is_public("hello-rustdesk.com"));
         assert!(!is_public("api.rustdesk.com.evil.test"));
         assert!(!is_public("https://rustdesk.com@evil.test"));
+    }
+
+    #[test]
+    fn test_production_api_default() {
+        for server in ["", "portable.liangdengyu.com", "portable.liangdengyu.com:21116"] {
+            assert_eq!(
+                get_api_server_(String::new(), server.into()),
+                "https://portable.liangdengyu.com"
+            );
+        }
+        assert_eq!(
+            get_api_server_("https://custom.example".into(), String::new()),
+            "https://custom.example"
+        );
     }
 
     #[test]
