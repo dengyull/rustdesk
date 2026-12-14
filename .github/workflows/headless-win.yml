@@ -42,7 +42,7 @@ jobs:
       - name: Build CLI
         run: cargo build --locked --release --bin rustdesk-headless
       - name: Test approval, permissions and frames
-        run: cargo test --locked --release --lib headless::
+        run: "cargo test --locked --release --lib headless::"
       - name: Check CLI usage and SHA256
         shell: bash
         run: |
