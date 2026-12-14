@@ -1,4 +1,4 @@
-name: Flutter Tag Build
+name: Retry 1.5.3 iOS only
 
 on:
   workflow_dispatch:
@@ -24,16 +24,10 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+  group: ios-check-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  windows-headless:
-    uses: ./.github/workflows/headless-win.yml
-    with:
-      tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-      prerelease: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
-
   run-flutter-tag-build:
     uses: ./.github/workflows/flutter-build.yml
     secrets: inherit
