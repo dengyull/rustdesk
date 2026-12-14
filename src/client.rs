@@ -4717,19 +4717,20 @@ pub async fn handle_hash(
             lc.write().unwrap().password_source = PasswordSource::SharedAb(shared_password);
         }
     }
+    let request_approval = lc.read().unwrap().skips_saved_password();
     // peer config password
-    if password.is_empty() {
+    if !request_approval && password.is_empty() {
         password = lc.read().unwrap().config.password.clone();
         if !password.is_empty() {
             lc.write().unwrap().password_source = Default::default();
         }
     }
     // personal ab password
-    if password.is_empty() {
+    if !request_approval && password.is_empty() {
         try_get_password_from_personal_ab(lc.clone(), &mut password);
     }
 
-    if password.is_empty() {
+    if !request_approval && password.is_empty() {
         let mut p = crate::ui_interface::get_local_option(
             keys::OPTION_DEFAULT_CONNECT_PASSWORD.to_owned(),
         );
@@ -4747,8 +4748,6 @@ pub async fn handle_hash(
     }
 
     lc.write().unwrap().password = password.clone();
-
-    let request_approval = lc.read().unwrap().skips_saved_password();
 
     let is_terminal_admin = lc.read().unwrap().is_terminal_admin;
     let is_terminal = lc.read().unwrap().conn_type.eq(&ConnType::TERMINAL);
